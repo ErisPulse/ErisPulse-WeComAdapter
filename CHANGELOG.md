@@ -6,6 +6,7 @@
 
 ## [0.1.7] - 2026/12/11
 
+- 声明 `min_sdk_version = "2.7.1"`：ErisPulse 低于该版本时加载期报错并跳过本适配器。
 - 动作声明与实现对齐：`get_supported_actions` 补齐已实现的通讯录扩展（部门列表/部门成员/手机号查 userid/openid 互转）与文件动作（upload_file/get_file），元动作 call_api 本地应答（不获取 access_token）；platform-features.md 同步声明口径与透传语义。
 
 ## [0.1.6] - 2026-12-11
