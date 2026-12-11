@@ -47,6 +47,7 @@ WeComAdapter 是基于企业微信自建应用 API 构建的适配器，通过�
 | 0 | 成功 | — |
 | 34100 | 平台失败 | 企业微信返回失败（errcode != 0）；原始响应保留在 `wecom_raw` |
 | 10003 | 参数错误 | 缺少或无效参数 |
+| 10002 | 不支持的动作 | `upload_file` / `get_file` / `upload_file_fragmented` / `get_file_fragmented`（含阶段方法）；企业微信 API 无独立文件资源登记与分片接口，框架回退 `sdk.file` 本地后端 |
 
 ## 配置说明
 
