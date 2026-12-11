@@ -22,13 +22,11 @@ from ErisPulse.Core.Bases.config_schema import dict_to_dataclass
 
 from .Converter import WeComConverter
 
-__version__ = "0.1.3"
+__version__ = "0.1.4"
 
-# OneBot12 标准动作名：企业微信 API 无独立文件资源登记/分片接口（调用时返回 retcode=10002）
+# OneBot12 标准动作名：企业微信消息素材无分片接口（调用时返回 retcode=10002）
 UNSUPPORTED_STANDARD_ACTIONS = frozenset(
     {
-        "upload_file",
-        "get_file",
         "upload_file_fragmented",
         "upload_file_fragmented_prepare",
         "upload_file_fragmented_transfer",
@@ -566,8 +564,9 @@ class WeComAdapter(BaseAdapter):
     ):
         """调用企业微信 API（自动注入 access_token）
 
-        不支持的标准动作返回 retcode=10002；企业微信 API 真实失败透传
-        retcode=34100（原始响应保留在 wecom_raw）。
+        标准动作 `upload_file` 经 media/upload 上传临时素材，`get_file` 经
+        media/get 下载字节；分片动作返回 retcode=10002（消息素材无分片接口）。
+        企业微信 API 真实失败透传 retcode=34100（原始响应保留在 wecom_raw）。
 
         :param endpoint: 接口路径，如 "message/send" 或完整 URL
         :param _account_id: 账户名
@@ -579,6 +578,11 @@ class WeComAdapter(BaseAdapter):
         account_id = params.pop("account_id", None) or _account_id
         account_name, account = self._resolve_account(account_id)
         echo = params.pop("echo", None)
+
+        if endpoint == "upload_file":
+            return await self._handle_upload_file(account_name, params, echo)
+        if endpoint == "get_file":
+            return await self._handle_get_file(account_name, params, echo)
 
         if endpoint in UNSUPPORTED_STANDARD_ACTIONS:
             err = self.make_error(
@@ -666,15 +670,224 @@ class WeComAdapter(BaseAdapter):
 
     # ─────────── 发送逻辑 ───────────
 
+    @staticmethod
+    def _infer_media_type(name: str, explicit: Optional[str]) -> str:
+        """判定临时素材类型：显式 media_type 优先，否则按扩展名推断，缺省 file
+
+        :param name: 文件名
+        :param explicit: 显式素材类型（image/voice/video/file）
+        :return: image/voice/video/file
+        """
+        if explicit:
+            value = str(explicit).lower()
+            if value in ("image", "voice", "video", "file"):
+                return value
+        ext = os.path.splitext(str(name or ""))[1].lower()
+        if ext in (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"):
+            return "image"
+        if ext in (".amr", ".mp3", ".wav", ".m4a", ".silk"):
+            return "voice"
+        if ext in (".mp4", ".mov", ".avi", ".mkv"):
+            return "video"
+        return "file"
+
+    @staticmethod
+    def _attachment_name(headers) -> str:
+        """从 Content-Disposition 提取附件文件名（缺失返回空串）"""
+        disposition = ""
+        if headers is not None:
+            disposition = headers.get("Content-Disposition", "") or ""
+        match = re.search(r'filename="?([^";]+)"?', disposition)
+        return match.group(1) if match else ""
+
+    async def _handle_upload_file(
+        self, account_name: str, params: Dict, echo: Optional[str]
+    ) -> Dict:
+        """标准 upload_file：经 media/upload 登记临时素材，返回 media_id 作为 file_id
+
+        企业微信素材类型含 file，任意文件均可上传（file 消息上限 20MB）；
+        media_id 有效期 3 天。
+
+        :param account_name: 账户名
+        :param params: 动作参数（type/name/url/path/data/media_type/headers）
+        :param echo: 回显字段
+        :return: 标准响应，成功时 data.file_id 为 media_id
+        """
+        source_type = str(params.get("type") or "")
+        name = str(params.get("name") or "")
+        file_bytes: Optional[bytes] = None
+        if source_type == "data":
+            data = params.get("data")
+            if isinstance(data, (bytes, bytearray)):
+                file_bytes = bytes(data)
+        elif source_type == "path":
+            path = params.get("path")
+            if path:
+                file_bytes = await self._fetch_media_bytes(str(path))
+        elif source_type == "url":
+            url = params.get("url")
+            if url:
+                try:
+                    resp = await client.get(url, headers=params.get("headers") or {})
+                    file_bytes = await resp.read()
+                except Exception as e:
+                    self.logger.error(f"下载上传文件失败: {url}: {e}")
+                    return self._with_echo(
+                        self.make_error(retcode=33001, message=f"下载文件失败: {e}"),
+                        echo,
+                    )
+        else:
+            return self._with_echo(
+                self.make_error(
+                    retcode=10003, message=f"upload_file 不支持的 type: {source_type!r}"
+                ),
+                echo,
+            )
+
+        if not file_bytes:
+            return self._with_echo(
+                self.make_error(retcode=10003, message="upload_file 无法读取文件内容"),
+                echo,
+            )
+
+        if not name:
+            name = self._media_ref_filename(
+                str(params.get("path") or params.get("url") or ""), "upload.bin"
+            )
+        media_type = self._infer_media_type(name, params.get("media_type"))
+        result = await self._upload_media(
+            account_name, file_bytes, name, media_type, return_result=True
+        )
+        if result.get("status") == "ok":
+            media_id = (result.get("data") or {}).get("media_id", "")
+            if media_id:
+                response = self.make_response(
+                    status="ok",
+                    retcode=0,
+                    data={
+                        "file_id": media_id,
+                        "type": (result.get("data") or {}).get("type", media_type),
+                        "created_at": (result.get("data") or {}).get("created_at"),
+                    },
+                    message_id="",
+                    message="",
+                    raw=result.get("wecom_raw"),
+                )
+                response["wecom_raw"] = result.get("wecom_raw")
+                return self._with_echo(response, echo)
+        return self._with_echo(result, echo)
+
+    async def _handle_get_file(
+        self, account_name: str, params: Dict, echo: Optional[str]
+    ) -> Dict:
+        """标准 get_file：经 media/get 下载临时素材字节
+
+        media/get 返回文件二进制；错误时返回 JSON errcode。远程素材无法提供
+        本地 path，type=url 同样不可得（返回 10004）。
+
+        :param account_name: 账户名
+        :param params: 动作参数（file_id/type）
+        :param echo: 回显字段
+        :return: 标准响应（data.data 为字节）
+        """
+        file_id = str(params.get("file_id") or "")
+        get_type = str(params.get("type") or "url").lower()
+        if not file_id:
+            return self._with_echo(
+                self.make_error(retcode=10003, message="get_file 缺少 file_id"), echo
+            )
+        if get_type not in ("url", "data", "path"):
+            return self._with_echo(
+                self.make_error(retcode=10004, message=f"不支持的获取方式: {get_type}"),
+                echo,
+            )
+        if get_type != "data":
+            return self._with_echo(
+                self.make_error(
+                    retcode=10004,
+                    message="远程媒体素材仅支持 data 获取方式",
+                ),
+                echo,
+            )
+
+        ok, token = await self._get_access_token(account_name)
+        if not ok:
+            return self._with_echo(
+                self.make_error(retcode=33001, message=token), echo
+            )
+
+        url = (
+            f"{self.API_BASE}/media/get?access_token={token}"
+            f"&media_id={urllib.parse.quote(file_id)}"
+        )
+        try:
+            resp = await client.get(url)
+            content_type = (resp.headers.get("Content-Type", "") or "").lower()
+            if "json" in content_type or "text/plain" in content_type:
+                raw = await resp.json()
+                if raw.get("errcode"):
+                    error_resp = self.make_error(
+                        retcode=34100,
+                        message=raw.get("errmsg", "Unknown error"),
+                        raw=raw,
+                    )
+                    error_resp["wecom_raw"] = raw
+                    return self._with_echo(error_resp, echo)
+                return self._with_echo(
+                    self.make_error(
+                        retcode=34100, message="media/get 响应缺少媒体内容", raw=raw
+                    ),
+                    echo,
+                )
+            body = await resp.read()
+            return self._with_echo(
+                self.make_response(
+                    status="ok",
+                    retcode=0,
+                    data={"data": body, "name": self._attachment_name(resp.headers)},
+                    message_id="",
+                    message="",
+                    raw=None,
+                ),
+                echo,
+            )
+        except Exception as e:
+            self.logger.error(f"下载临时素材失败: {e}")
+            return self._with_echo(
+                self.make_error(retcode=33001, message=f"下载临时素材失败: {e}"),
+                echo,
+            )
+
+    def _with_echo(self, response: Dict, echo: Optional[str]) -> Dict:
+        """为响应补充 echo 字段"""
+        if echo:
+            response["echo"] = echo
+        return response
+
     async def _upload_media(
-        self, account_name: str, file_bytes: bytes, filename: str, media_type: str
-    ) -> Optional[str]:
-        """上传临时素材，返回 media_id"""
+        self,
+        account_name: str,
+        file_bytes: bytes,
+        filename: str,
+        media_type: str,
+        return_result: bool = False,
+    ) -> Union[str, Dict, None]:
+        """上传临时素材
+
+        :param account_name: 账户名
+        :param file_bytes: 文件内容
+        :param filename: 上传文件名
+        :param media_type: 素材类型（image/voice/video/file）
+        :param return_result: True 时返回完整标准响应（含 wecom_raw）
+        :return: media_id；return_result=True 时为标准响应；失败 None/失败响应
+        """
         result = await self.call_api(
             f"media/upload?type={media_type}",
             _account_id=account_name,
             _upload=(file_bytes, filename, media_type),
         )
+        if return_result:
+            return result
         if result.get("status") == "ok":
             media_id = result.get("data", {}).get("media_id", "")
             if media_id:

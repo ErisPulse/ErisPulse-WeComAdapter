@@ -6,9 +6,9 @@ WeComAdapter 是基于企业微信自建应用 API 构建的适配器，通过�
 
 ## 文档信息
 
-- 对应模块版本: 0.1.2
+- 对应模块版本: 0.1.4
 - 维护者: ErisPulse
-- 最后更新: 2026-11-10
+- 最后更新: 2026-12-11
 
 ## 基本信息
 
@@ -26,6 +26,11 @@ WeComAdapter 是基于企业微信自建应用 API 构建的适配器，通过�
 ## 标准化对齐（0.1.2）
 
 本版本完成适配器标准化对齐，响应结构与错误码遵循 API 响应规范。
+
+### 标准文件动作（upload_file / get_file）
+
+- `upload_file`：经 `media/upload` 登记临时素材，返回 `media_id` 作为 `file_id`；素材类型按 `name` 扩展名推断（图片/语音/视频，其余为 `file`），可用平台扩展参数 `media_type` 显式指定。企业微信 `file` 消息素材上限 20MB，`media_id` 有效期 3 天。
+- `get_file`：`file_id` 为 `media_id`，经 `media/get` 下载字节；仅支持 `type=data`（远程素材不产出 `url` / `path`，返回 `10004`）。
 
 ### 账户与多账户
 
@@ -47,7 +52,8 @@ WeComAdapter 是基于企业微信自建应用 API 构建的适配器，通过�
 | 0 | 成功 | — |
 | 34100 | 平台失败 | 企业微信返回失败（errcode != 0）；原始响应保留在 `wecom_raw` |
 | 10003 | 参数错误 | 缺少或无效参数 |
-| 10002 | 不支持的动作 | `upload_file` / `get_file` / `upload_file_fragmented` / `get_file_fragmented`（含阶段方法）；企业微信 API 无独立文件资源登记与分片接口，框架回退 `sdk.file` 本地后端 |
+| 10004 | 不支持的获取方式 | `get_file` 请求的形态不可得（远程素材无法提供 `url` / `path`，仅支持 `data`） |
+| 10002 | 不支持的动作 | `upload_file_fragmented` / `get_file_fragmented`（含阶段方法）；企业微信消息素材无分片接口，框架回退 `sdk.file` 本地后端 |
 
 ## 配置说明
 
