@@ -22,7 +22,7 @@ from ErisPulse.Core.Bases import BotAccountConfig
 
 from .Converter import WeComConverter
 
-__version__ = "0.1.7"
+__version__ = "0.1.8"
 
 # OneBot12 标准动作名：企业微信消息素材无分片接口（调用时返回 retcode=10002）
 UNSUPPORTED_STANDARD_ACTIONS = frozenset(
