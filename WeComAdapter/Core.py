@@ -22,7 +22,7 @@ from ErisPulse.Core.Bases import BotAccountConfig
 
 from .Converter import WeComConverter
 
-__version__ = "0.1.6"
+__version__ = "0.1.7"
 
 # OneBot12 标准动作名：企业微信消息素材无分片接口（调用时返回 retcode=10002）
 UNSUPPORTED_STANDARD_ACTIONS = frozenset(
@@ -39,6 +39,26 @@ UNSUPPORTED_STANDARD_ACTIONS = frozenset(
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
+
+# get_supported_actions 返回的动作名：适配器侧有本地实现的标准动作与通讯录扩展。
+# 其余企业微信 API 路径经 call_api 透传（自动注入 access_token），不列入；
+# send_message 经 Send DSL 发送。
+SUPPORTED_ACTIONS = frozenset(
+    {
+        "get_self_info",
+        "get_user_info",
+        "get_department_list",
+        "get_department_users",
+        "get_user_by_mobile",
+        "userid_to_openid",
+        "openid_to_userid",
+        "upload_file",
+        "get_file",
+        "get_status",
+        "get_version",
+        "get_supported_actions",
+    }
+)
 
 # access_token 提前刷新窗口（秒）：剩余有效期小于该值时触发刷新
 TOKEN_REFRESH_AHEAD_SECS = 300
@@ -388,7 +408,7 @@ class WeComAdapter(BaseAdapter):
     # ==================== Api DSL（最小集） ====================
 
     class Api(BaseAdapter.Api):
-        """企业微信标准 API 动作实现（最小集）"""
+        """企业微信标准 API 动作实现（标准动作 + 通讯录扩展）"""
 
         async def get_self_info(self) -> dict:
             account_name, account = self._adapter._resolve_account(self._account_id)
@@ -469,8 +489,15 @@ class WeComAdapter(BaseAdapter):
             )
 
         async def get_supported_actions(self) -> dict:
-            actions = {"get_self_info", "get_status", "get_version", "get_supported_actions"}
-            return self._adapter.make_response(data=sorted(actions))
+            """获取支持的动作列表（本地可保证集合）
+
+            返回适配器侧有本地实现的标准动作（文件上传/下载、元动作）与
+            通讯录扩展动作；其余企业微信 API 路径经 call_api 透传，不列入；
+            分片动作返回 10002；send_message 经 Send DSL。
+
+            :return: 标准响应，data 为排序的动作名字符串数组
+            """
+            return self._adapter.make_response(data=sorted(SUPPORTED_ACTIONS))
 
     def _get_config_key(self) -> str:
         return "WeComAdapter"
@@ -603,6 +630,7 @@ class WeComAdapter(BaseAdapter):
     ):
         """调用企业微信 API（自动注入 access_token）
 
+        元动作 `get_supported_actions` / `get_status` / `get_version` 本地应答。
         标准动作 `upload_file` 经 media/upload 上传临时素材，`get_file` 经
         media/get 下载字节；分片动作返回 retcode=10002（消息素材无分片接口）。
         企业微信 API 真实失败透传 retcode=34100（原始响应保留在 wecom_raw）。
@@ -617,6 +645,13 @@ class WeComAdapter(BaseAdapter):
         account_id = params.pop("account_id", None) or _account_id
         account_name, account = self._resolve_account(account_id)
         echo = params.pop("echo", None)
+
+        # 元动作本地应答（不获取 access_token）；其余端点透传平台 API
+        if endpoint in ("get_supported_actions", "get_status", "get_version"):
+            resp = await getattr(self.Api, endpoint)()
+            if echo:
+                resp["echo"] = echo
+            return resp
 
         if endpoint == "upload_file":
             return await self._handle_upload_file(account_name, params, echo)
