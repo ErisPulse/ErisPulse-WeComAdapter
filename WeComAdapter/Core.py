@@ -3,6 +3,7 @@ import base64
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import socket
@@ -22,7 +23,7 @@ from ErisPulse.Core.Bases.config_schema import dict_to_dataclass
 
 from .Converter import WeComConverter
 
-__version__ = "0.1.5"
+__version__ = "0.1.6"
 
 # OneBot12 标准动作名：企业微信消息素材无分片接口（调用时返回 retcode=10002）
 UNSUPPORTED_STANDARD_ACTIONS = frozenset(
@@ -202,8 +203,9 @@ register_event_mixin("wecom", WeComEventMixin)
 # 兼容 wxwork 别名
 try:
     register_event_mixin("wxwork", WeComEventMixin)
-except Exception:
-    pass
+except Exception as e:
+    # wxwork 别名注册失败时仅 wecom 平台名可用（软降级）
+    logging.getLogger(__name__).debug(f"wxwork 事件别名注册失败(忽略): {e}")
 
 
 # ───────────────────────── 适配器主类 ─────────────────────────
@@ -365,7 +367,9 @@ class WeComAdapter(BaseAdapter):
             from importlib.metadata import version as _pkg_version
 
             raw = _pkg_version("ErisPulse")
-        except Exception:
+        except Exception as e:
+            # 框架版本不可读时跳过检测，不阻断加载
+            self._get_logger().debug(f"框架版本检测跳过(版本不可读): {e}")
             return
         try:
             if self._parse_version(raw) < MIN_FRAMEWORK_VERSION:
@@ -374,8 +378,9 @@ class WeComAdapter(BaseAdapter):
                     f"{'.'.join(map(str, MIN_FRAMEWORK_VERSION))}，"
                     "部分功能可能不可用，建议升级框架"
                 )
-        except Exception:
-            pass
+        except Exception as e:
+            # 版本号解析失败跳过比较，不阻断加载
+            self._get_logger().debug(f"框架版本检测跳过(解析失败): {raw!r}: {e}")
 
     # ==================== Api DSL（最小集） ====================
 
@@ -564,6 +569,8 @@ class WeComAdapter(BaseAdapter):
                 resp = await client.get(url, timeout=GETTOKEN_TIMEOUT_SECS)
                 raw = await resp.json()
             except Exception as e:
+                # gettoken URL 携带 corpsecret，日志只记账户与异常，不记 URL/响应体
+                self.logger.warning(f"账户 {account_name} access_token 刷新网络失败: {e}")
                 return False, f"获取 access_token 网络失败: {str(e)}"
 
             if not isinstance(raw, dict) or raw.get("errcode", -1) != 0:
@@ -572,6 +579,7 @@ class WeComAdapter(BaseAdapter):
                     if isinstance(raw, dict)
                     else "invalid response"
                 )
+                self.logger.warning(f"账户 {account_name} access_token 刷新失败: {msg}")
                 return False, f"获取 access_token 失败: {msg}"
 
             token = raw.get("access_token", "")
@@ -1034,7 +1042,9 @@ class WeComAdapter(BaseAdapter):
         ):
             try:
                 return base64.b64decode(ref, validate=True)
-            except Exception:
+            except Exception as e:
+                # 裸 base64 媒体解码失败返回 None（软降级），不打印媒体内容
+                self.logger.debug(f"base64 媒体解码失败(返回 None): {e}")
                 return None
         return None
 
@@ -1341,7 +1351,7 @@ class WeComAdapter(BaseAdapter):
     # ─────────── Webhook 处理 ───────────
 
     def _get_query(self, request, key: str, default: str = "") -> str:
-        """兼容地从 request 对象获取 query 参数"""
+        """兼容地从 request 对象获取 query 参数；全部读取方式失败时返回 default"""
         for attr in ("query_params", "query"):
             q = getattr(request, attr, None)
             if q is not None:
@@ -1349,10 +1359,11 @@ class WeComAdapter(BaseAdapter):
                     val = q.get(key, default)
                     return val if val is not None else default
                 except Exception:
+                    # .get 不可用时回落下标访问
                     try:
                         return q[key]
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        self.logger.debug(f"query 参数 {key} 读取失败(返回默认值): {e}")
         return default
 
     def _get_method(self, request) -> str:
@@ -1521,26 +1532,30 @@ class WeComAdapter(BaseAdapter):
         )
 
     async def shutdown(self):
+        """关闭适配器：注销回调路由、下线各账户、清空 token 缓存（清理失败 debug 留痕不阻塞）"""
         self._running = False
 
         for account_name, account in self.enabled_accounts.items():
             path = account.callback_path or f"/wecom/{account_name}"
             try:
                 router.unregister_http_route(f"wecom_{account_name}", path)
-            except Exception:
-                pass
+            except Exception as e:
+                # 关闭期路由注销属 best-effort 清理
+                self.logger.debug(f"账户 {account_name} 注销路由 {path} 失败(忽略): {e}")
 
             try:
                 await self.emit_meta("disconnect", account.corpid)
-            except Exception:
-                pass
+            except Exception as e:
+                # 关闭期 disconnect meta 事件发送失败不阻塞清理
+                self.logger.debug(f"账户 {account_name} 关闭时发送 disconnect meta 失败(忽略): {e}")
 
         self._token_cache.clear()
 
         try:
             unregister_platform_event_methods("wecom")
-        except Exception:
-            pass
+        except Exception as e:
+            # 平台事件方法注销属 best-effort 清理，失败不阻塞关闭
+            self.logger.debug(f"平台事件方法注销失败(忽略): {e}")
 
         self.logger.info("企业微信适配器已关闭")
 
