@@ -1,3 +1,4 @@
+import logging
 import time
 import uuid
 import xml.etree.ElementTree as ET
@@ -23,11 +24,13 @@ class WeComConverter(BaseConverter):
         self._bot_id = bot_id or ""
 
     def _parse_xml(self, xml_str: str) -> Dict[str, str]:
-        """解析企业微信 XML 为扁平字典"""
+        """解析企业微信 XML 为扁平字典；XML 非法时 debug 留痕并返回空字典"""
         result: Dict[str, str] = {}
         try:
             root = ET.fromstring(xml_str)
-        except ET.ParseError:
+        except ET.ParseError as e:
+            # 不打印报文内容（可能含敏感字段）
+            logging.getLogger(__name__).debug(f"回调 XML 解析失败(返回空字典): {e}")
             return result
         for child in root:
             result[child.tag] = (child.text or "").strip()
@@ -207,6 +210,7 @@ class WeComConverter(BaseConverter):
 
     @staticmethod
     def _to_int(value, default: int = 0) -> int:
+        """int 解析；TypeError/ValueError 时返回 default"""
         try:
             return int(value)
         except (TypeError, ValueError):
@@ -214,6 +218,7 @@ class WeComConverter(BaseConverter):
 
     @staticmethod
     def _to_float(value, default: float = 0.0) -> float:
+        """float 解析；TypeError/ValueError 时返回 default"""
         try:
             return float(value)
         except (TypeError, ValueError):
