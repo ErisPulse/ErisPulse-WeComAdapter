@@ -22,7 +22,7 @@ from ErisPulse.Core.Bases.config_schema import dict_to_dataclass
 
 from .Converter import WeComConverter
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
 
 # OneBot12 标准动作名：企业微信消息素材无分片接口（调用时返回 retcode=10002）
 UNSUPPORTED_STANDARD_ACTIONS = frozenset(
@@ -39,6 +39,11 @@ UNSUPPORTED_STANDARD_ACTIONS = frozenset(
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
+
+# access_token 提前刷新窗口（秒）：剩余有效期小于该值时触发刷新
+TOKEN_REFRESH_AHEAD_SECS = 300
+# gettoken 请求显式超时（秒）
+GETTOKEN_TIMEOUT_SECS = 10
 
 
 def _forward_node_text(node: Dict) -> str:
@@ -335,6 +340,8 @@ class WeComAdapter(BaseAdapter):
         self._running = False
         # 每账户 access_token 缓存：{account_name: {"access_token": str, "expires_at": float}}
         self._token_cache: Dict[str, Dict[str, Any]] = {}
+        # 每账户 token 刷新锁：并发过期时仅放行一路 gettoken 请求
+        self._token_locks: Dict[str, asyncio.Lock] = {}
         # 每账户 Converter
         self._converters: Dict[str, WeComConverter] = {}
 
@@ -513,49 +520,70 @@ class WeComAdapter(BaseAdapter):
 
     # ─────────── access_token 管理 ───────────
 
-    async def _get_access_token(self, account_name) -> Tuple[bool, str]:
-        """获取/刷新指定账户的 access_token（缓存，提前5分钟刷新）
+    def _get_token_lock(self, account_name: str) -> asyncio.Lock:
+        """获取账户级 token 刷新锁（懒创建）
 
+        :param account_name: 账户名
+        :return: 该账户专属的 asyncio.Lock
+        """
+        if account_name not in self._token_locks:
+            self._token_locks[account_name] = asyncio.Lock()
+        return self._token_locks[account_name]
+
+    async def _get_access_token(self, account_name) -> Tuple[bool, str]:
+        """获取/刷新指定账户的 access_token（缓存，提前刷新）
+
+        刷新经账户级 asyncio.Lock 串行化：并发过期时仅发起一路 gettoken
+        请求，其余等待方复用刷新结果。gettoken 请求携带显式超时
+        ``GETTOKEN_TIMEOUT_SECS``。
+
+        :param account_name: 账户名
         :return: (success, access_token_or_error_message)
         """
         cached = self._token_cache.get(account_name)
         now = time.time()
-        # 提前 5 分钟刷新
-        if cached and cached.get("expires_at", 0) - now > 300:
+        if cached and cached.get("expires_at", 0) - now > TOKEN_REFRESH_AHEAD_SECS:
             return True, cached["access_token"]
 
         account = self.accounts.get(account_name)
         if not account:
             return False, f"账户 {account_name} 不存在"
 
-        url = (
-            f"{self.API_BASE}/gettoken"
-            f"?corpid={account.corpid}&corpsecret={account.secret}"
-        )
-        try:
-            resp = await client.get(url)
-            raw = await resp.json()
-        except Exception as e:
-            return False, f"获取 access_token 网络失败: {str(e)}"
+        async with self._get_token_lock(account_name):
+            # 锁内复检：等待期间其他协程可能已完成刷新
+            cached = self._token_cache.get(account_name)
+            now = time.time()
+            if cached and cached.get("expires_at", 0) - now > TOKEN_REFRESH_AHEAD_SECS:
+                return True, cached["access_token"]
 
-        if not isinstance(raw, dict) or raw.get("errcode", -1) != 0:
-            msg = (
-                raw.get("errmsg", "unknown")
-                if isinstance(raw, dict)
-                else "invalid response"
+            url = (
+                f"{self.API_BASE}/gettoken"
+                f"?corpid={account.corpid}&corpsecret={account.secret}"
             )
-            return False, f"获取 access_token 失败: {msg}"
+            try:
+                resp = await client.get(url, timeout=GETTOKEN_TIMEOUT_SECS)
+                raw = await resp.json()
+            except Exception as e:
+                return False, f"获取 access_token 网络失败: {str(e)}"
 
-        token = raw.get("access_token", "")
-        expires_in = raw.get("expires_in", 7200)
-        self._token_cache[account_name] = {
-            "access_token": token,
-            "expires_at": now + expires_in,
-        }
-        self.logger.debug(
-            f"账户 {account_name} access_token 已刷新，有效期 {expires_in}s"
-        )
-        return True, token
+            if not isinstance(raw, dict) or raw.get("errcode", -1) != 0:
+                msg = (
+                    raw.get("errmsg", "unknown")
+                    if isinstance(raw, dict)
+                    else "invalid response"
+                )
+                return False, f"获取 access_token 失败: {msg}"
+
+            token = raw.get("access_token", "")
+            expires_in = raw.get("expires_in", 7200)
+            self._token_cache[account_name] = {
+                "access_token": token,
+                "expires_at": now + expires_in,
+            }
+            self.logger.debug(
+                f"账户 {account_name} access_token 已刷新，有效期 {expires_in}s"
+            )
+            return True, token
 
     # ─────────── call_api ───────────
 
