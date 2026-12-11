@@ -22,7 +22,22 @@ from ErisPulse.Core.Bases.config_schema import dict_to_dataclass
 
 from .Converter import WeComConverter
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
+
+# OneBot12 标准动作名：企业微信 API 无独立文件资源登记/分片接口（调用时返回 retcode=10002）
+UNSUPPORTED_STANDARD_ACTIONS = frozenset(
+    {
+        "upload_file",
+        "get_file",
+        "upload_file_fragmented",
+        "upload_file_fragmented_prepare",
+        "upload_file_fragmented_transfer",
+        "upload_file_fragmented_finish",
+        "get_file_fragmented",
+        "get_file_fragmented_prepare",
+        "get_file_fragmented_transfer",
+    }
+)
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -551,13 +566,28 @@ class WeComAdapter(BaseAdapter):
     ):
         """调用企业微信 API（自动注入 access_token）
 
+        不支持的标准动作返回 retcode=10002；企业微信 API 真实失败透传
+        retcode=34100（原始响应保留在 wecom_raw）。
+
         :param endpoint: 接口路径，如 "message/send" 或完整 URL
         :param _account_id: 账户名
+        :param params: API 参数（不含 access_token）
+        :return: 标准响应字典（status / retcode / data / message_id / message）
+        :raises ValueError: 无可用账户时由账户解析抛出
         """
-                # 标准字段 account_id 与旧名 _account_id 双兼容（ApiDSL.Using 传标准名）
+        # 标准字段 account_id 与旧名 _account_id 双兼容（ApiDSL.Using 传标准名）
         account_id = params.pop("account_id", None) or _account_id
         account_name, account = self._resolve_account(account_id)
         echo = params.pop("echo", None)
+
+        if endpoint in UNSUPPORTED_STANDARD_ACTIONS:
+            err = self.make_error(
+                retcode=10002,
+                message=f"企业微信适配器不支持的标准动作: {endpoint}",
+            )
+            if echo:
+                err["echo"] = echo
+            return err
 
         ok, token = await self._get_access_token(account_name)
         if not ok:
