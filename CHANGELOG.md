@@ -6,7 +6,7 @@
 
 ## [0.1.6] - 2026-12-11
 
-- 清除静默吞异常：access_token 刷新网络/平台错误、wxwork 别名注册、框架版本检测、query 参数读取、裸 base64 媒体解码、回调 XML 解析与关闭期路由注销/disconnect 事件/事件方法注销等路径分级留痕（带账户上下文，不记 gettoken URL/响应体/报文），坏 XML 与解码失败软降级（行为不变）。
+- 清除静默吞异常：access_token 刷新网络/平台错误、wxwork 别名注册、框架版本检测、query 参数读取、裸 base64 媒体解码、回调 XML 解析与关闭期路由注销/disconnect 事件/事件方法注销等路径分级留痕（带账户上下文，不记 gettoken URL/响应体/报文），坏 XML 与解码失败软降级；素材上传与常规 API 请求超时集中为常量 `UPLOAD_TIMEOUT_SECS`/`API_TIMEOUT_SECS`（行为不变）。
 
 ## [0.1.5] - 2026/12/11
 

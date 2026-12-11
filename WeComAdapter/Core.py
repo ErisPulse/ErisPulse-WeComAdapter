@@ -45,6 +45,10 @@ MIN_FRAMEWORK_VERSION = (2, 7, 1)
 TOKEN_REFRESH_AHEAD_SECS = 300
 # gettoken 请求显式超时（秒）
 GETTOKEN_TIMEOUT_SECS = 10
+# 素材上传请求显式超时（秒）
+UPLOAD_TIMEOUT_SECS = 300
+# 常规 API 请求显式超时（秒）
+API_TIMEOUT_SECS = 60
 
 
 def _forward_node_text(node: Dict) -> str:
@@ -343,7 +347,7 @@ class WeComAdapter(BaseAdapter):
         # 每账户 access_token 缓存：{account_name: {"access_token": str, "expires_at": float}}
         self._token_cache: Dict[str, Dict[str, Any]] = {}
         # 每账户 token 刷新锁：并发过期时仅放行一路 gettoken 请求
-        self._token_locks: Dict[str, asyncio.Lock] = {}
+        self._token_locks: dict[str, asyncio.Lock] = {}
         # 每账户 Converter
         self._converters: Dict[str, WeComConverter] = {}
 
@@ -657,9 +661,9 @@ class WeComAdapter(BaseAdapter):
                     filename=filename,
                     content_type="application/octet-stream",
                 )
-                resp = await client.post(url, data=form, timeout=300)
+                resp = await client.post(url, data=form, timeout=UPLOAD_TIMEOUT_SECS)
             else:
-                resp = await client.post(url, json=params, timeout=60)
+                resp = await client.post(url, json=params, timeout=API_TIMEOUT_SECS)
 
             raw_response = await resp.json()
             self.logger.debug(f"WeCom API [{endpoint}] 响应: {raw_response}")
