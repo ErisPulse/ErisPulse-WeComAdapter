@@ -6,7 +6,7 @@ WeComAdapter 是基于企业微信自建应用 API 构建的适配器，通过�
 
 ## 文档信息
 
-- 对应模块版本: 0.1.4
+- 对应模块版本: 0.1.7
 - 维护者: ErisPulse
 - 最后更新: 2026-12-11
 
@@ -204,6 +204,30 @@ result = await wecom.Api.Using("corp2").get_user_info("lisi")
 # 任意企业微信 API 直调（endpoint 相对 cgi-bin，自动带 access_token）
 result = await wecom.Api.call("message/send", touser="zhangsan", msgtype="text", agentid=1000002, text={"content": "hi"})
 ```
+
+### 动作声明（get_supported_actions）
+
+`Api.get_supported_actions()` 与 `call_api("get_supported_actions")` 本地应答（元动作 `get_status` / `get_version` 的 call_api 亦本地应答，不获取 access_token），data 为排序动作名数组，列适配器侧有本地实现的动作：
+
+| 动作 | 类型 | 语义 | 必填条件 |
+|------|------|------|----------|
+| `get_self_info` | 标准 | 应用信息（corpid/agentid） | 无 |
+| `get_user_info` | 标准 | 成员详情（user/get，标准化 user_id/user_name/user_displayname） | `user_id` |
+| `get_department_list` | 通讯录扩展 | 部门列表（department/list） | `department_id` 可选（0=根部门） |
+| `get_department_users` | 通讯录扩展 | 部门成员列表（user/simplelist） | `department_id`；`fetch_child` 可选 |
+| `get_user_by_mobile` | 通讯录扩展 | 手机号查 userid（user/get_userid） | `mobile` |
+| `userid_to_openid` | 通讯录扩展 | userid → openid（user/convert_to_openid） | `user_id` |
+| `openid_to_userid` | 通讯录扩展 | openid → userid（user/convert_to_userid） | `openid` |
+| `upload_file` | 标准 | media/upload 临时素材，file_id=media_id | `type`/`name` + 来源参数 |
+| `get_file` | 标准 | media/get 下载字节（仅 type=data） | `file_id`（media_id） |
+| `get_status` / `get_version` / `get_supported_actions` | 元 | 本地状态/版本/动作声明 | 无 |
+
+不支持行为与透传语义：
+
+- 分片动作（`upload_file_fragmented` / `get_file_fragmented` 含阶段方法）返回 `10002`，不列入声明
+- 其余企业微信 API 路径经 `call_api` 透传（自动注入 access_token），不列入声明；未实现的标准动作名掉入路径透传，返回平台错误码 `34100`（非 10002）
+- `send_message` 经 Send DSL（message/send、appchat/send）发送，不在 call_api 动作声明内
+- 通讯录扩展动作仅 `platform == "wecom"` 可用；账户缺省时回落 `Api.Using(...)` 指定账户
 
 ## 特有事件类型
 
