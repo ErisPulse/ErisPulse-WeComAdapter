@@ -19,7 +19,6 @@ from ErisPulse.Core import client, router
 from ErisPulse.Core.Bases.adapter import BaseAdapter
 from ErisPulse.Core.Event import register_event_mixin, unregister_platform_event_methods
 from ErisPulse.Core.Bases import BotAccountConfig
-from ErisPulse.Core.Bases.config_schema import dict_to_dataclass
 
 from .Converter import WeComConverter
 
