@@ -241,6 +241,8 @@ class WeComAdapter(BaseAdapter):
     配置的回调路径，适配器验证签名、解密 XML 后转换为 OneBot12 标准事件。
     """
 
+    min_sdk_version = "2.7.1"
+
     AccountConfigClass = WeComAccountConfig
 
     API_BASE = "https://qyapi.weixin.qq.com/cgi-bin"
