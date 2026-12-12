@@ -512,7 +512,7 @@ class WeComAdapter(BaseAdapter):
         data = config_mgr.getConfig(key)
 
         if not data:
-            self.logger.info("未找到配置文件，创建默认企业微信账户配置")
+            self._get_logger().info("未找到配置文件，创建默认企业微信账户配置")
             default_config = {
                 "default": {
                     "corpid": "",
@@ -527,7 +527,7 @@ class WeComAdapter(BaseAdapter):
             try:
                 config_mgr.setConfig(key, default_config)
             except Exception as e:
-                self.logger.error(f"保存默认账户配置失败: {str(e)}")
+                self._get_logger().error(f"保存默认账户配置失败: {str(e)}")
             data = default_config
 
         accounts = {}
@@ -536,7 +536,7 @@ class WeComAdapter(BaseAdapter):
                 continue
 
             if not account_data.get("corpid") or not account_data.get("secret"):
-                self.logger.error(f"账户 {name} 缺少 corpid 或 secret 配置，已跳过")
+                self._get_logger().error(f"账户 {name} 缺少 corpid 或 secret 配置，已跳过")
                 continue
 
             instance = dict_to_dataclass(WeComAccountConfig, account_data)
@@ -552,7 +552,7 @@ class WeComAdapter(BaseAdapter):
 
             accounts[name] = instance
 
-        self.logger.info(f"企业微信适配器初始化完成，共加载 {len(accounts)} 个账户")
+        self._get_logger().info(f"企业微信适配器初始化完成，共加载 {len(accounts)} 个账户")
         return accounts
 
     # ─────────── access_token 管理 ───────────
