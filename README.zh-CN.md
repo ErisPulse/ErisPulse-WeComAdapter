@@ -9,8 +9,6 @@
 **ErisPulse 企业微信适配器 — 回调接收、应用消息与通讯录 API**
 
 <p>
-  <a href="https://pypi.org/project/ErisPulse-WeComAdapter/"><img src="https://img.shields.io/pypi/v/ErisPulse-WeComAdapter?style=for-the-badge&logo=pypi&logoColor=white" alt="PyPI"></a>
-  <a href="https://pypi.org/project/ErisPulse-WeComAdapter/"><img src="https://img.shields.io/badge/Python-3.10+-FFD43B?style=for-the-badge&logo=python&logoColor=blue" alt="Python"></a>
   <a href="https://github.com/ErisPulse/ErisPulse/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="License"></a>
   <img src="https://raw.githubusercontent.com/ErisPulse/.github/main/assets/badges/adapter.svg" alt="ErisPulse">
 </p>
